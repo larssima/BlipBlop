@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BlipBlop</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="logo"><span class="dot"></span><span>Blip<b>Blop</b></span></div>
+    <div class="tag">Sound studio for game effects</div>
+    <div class="keys"><kbd>R</kbd> record · <kbd>Space</kbd> play · <kbd>Shift</kbd>+<kbd>Space</kbd> original · <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo</div>
+  </header>
+
+  <main class="grid">
+    <section class="col">
+      <div class="panel ai" id="aiPanel">
+        <div class="panel-head">
+          <h2>Describe a sound</h2>
+          <select id="aiEngine" class="text engine" aria-label="Sound designer engine">
+            <option value="builtin">Built-in (free, instant)</option>
+            <option value="ollama" disabled>Local AI via Ollama (free)</option>
+            <option value="claude" disabled>Claude (paid API)</option>
+          </select>
+        </div>
+        <form id="aiForm" class="ai-form">
+          <input id="aiPrompt" class="text" maxlength="1000" autocomplete="off"
+                 placeholder="e.g. a heavy metal door slamming in a cave">
+          <button id="aiBtn" class="btn primary" type="submit">Make it</button>
+        </form>
+        <div class="row ai-opts">
+          <label class="check"><input id="aiModify" type="checkbox"> Change the current sound instead of making a new one</label>
+        </div>
+        <div class="ai-ideas" id="aiIdeas"></div>
+        <p id="aiOut" class="ai-out muted small"></p>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Synth</h2>
+          <span class="muted small">Click a type for a new random sound. It becomes the source.</span>
+        </div>
+        <div id="synthCats" class="presets"></div>
+        <div class="row" style="margin-top:10px">
+          <button id="mutateBtn" class="btn" disabled>Mutate</button>
+          <button id="synthPlayBtn" class="btn ghost" disabled>▶ Synth</button>
+        </div>
+        <details id="synthDetails">
+          <summary class="muted small">Tweak synth sliders</summary>
+          <div id="synthParams" class="synth-params"></div>
+        </details>
+        <h3 class="sub">Nature &amp; more <span class="muted small">(layered recipes)</span></h3>
+        <div id="natureBtns" class="presets"></div>
+        <details id="recipeDetails">
+          <summary class="muted small">Edit recipe (JSON)</summary>
+          <textarea id="recipeJson" class="text recipe-json" spellcheck="false"
+                    placeholder="Pick a Nature sound or ask the AI to see its recipe here."></textarea>
+          <div class="row" style="margin-top:6px">
+            <button id="recipeApply" class="btn">Apply recipe</button>
+            <span class="muted small">Layers, events, pitch and volume curves. The AI writes these too.</span>
+          </div>
+        </details>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Source</h2>
+          <span id="sourceInfo" class="muted">No sound yet</span>
+        </div>
+        <div class="row">
+          <button id="recBtn" class="btn rec"><span class="rec-dot"></span><span id="recLabel">Record</span></button>
+          <div class="meter"><div id="meterFill"></div></div>
+          <span id="recTime" class="muted mono">0.0s</span>
+        </div>
+        <div class="row">
+          <label class="btn ghost">Load file<input id="fileInput" type="file" accept="audio/*" hidden></label>
+          <button id="testBtn" class="btn ghost">Test blip</button>
+          <button id="autoTrimBtn" class="btn ghost">Auto-trim</button>
+          <button id="playSrcBtn" class="btn ghost">▶ Original</button>
+        </div>
+        <canvas id="srcCanvas" class="wave" title="Drag to select the part to use. Double-click to select all."></canvas>
+        <p class="muted small">Drag on the waveform to trim. Double-click to select everything. You can also drop an audio file anywhere.</p>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Result</h2>
+          <span id="status" class="muted"></span>
+        </div>
+        <canvas id="outCanvas" class="wave out"></canvas>
+        <div class="row">
+          <button id="playOutBtn" class="btn primary">▶ Play</button>
+          <button id="stopBtn" class="btn ghost">■ Stop</button>
+          <label class="check"><input id="loopChk" type="checkbox"> Loop</label>
+          <label class="check"><input id="normalizeChk" type="checkbox" checked> Normalize</label>
+          <button id="bounceBtn" class="btn ghost" title="Make the result the new source and clear the chain">Bounce to source</button>
+        </div>
+        <div class="row">
+          <input id="nameInput" class="text" value="blip" spellcheck="false" aria-label="File name">
+          <button id="exportBtn" class="btn primary">Export WAV</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Variations</h2>
+          <span class="muted small">Stop repeated sounds feeling robotic</span>
+        </div>
+        <div class="vars-controls">
+          <label>Count <input id="varCount" type="number" min="2" max="24" value="6"></label>
+          <label>Pitch ± <input id="varPitch" type="number" min="0" max="12" step="0.5" value="1.5"> st</label>
+          <label>Volume − <input id="varVol" type="number" min="0" max="12" step="0.5" value="3"> dB</label>
+          <button id="varBtn" class="btn">Generate</button>
+          <button id="varSaveBtn" class="btn ghost" disabled>Export all</button>
+        </div>
+        <ul id="varList" class="var-list"></ul>
+      </div>
+    </section>
+
+    <section class="col">
+      <div class="panel">
+        <div class="panel-head"><h2>Presets</h2><span class="muted small">Replaces the chain</span></div>
+        <div id="presets" class="presets"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Effect chain</h2>
+          <div class="row tight">
+            <button id="undoBtn" class="btn ghost sm" title="Undo (Ctrl+Z)">↶</button>
+            <button id="redoBtn" class="btn ghost sm" title="Redo (Ctrl+Y)">↷</button>
+            <button id="clearBtn" class="btn ghost sm">Clear</button>
+          </div>
+        </div>
+        <div class="row">
+          <select id="addSelect" class="text"></select>
+          <button id="addBtn" class="btn">+ Add effect</button>
+        </div>
+        <div id="chain" class="chain"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="js/wav.js"></script>
+  <script src="js/effects.js"></script>
+  <script src="js/synth.js"></script>
+  <script src="js/recipe.js"></script>
+  <script src="js/library.js"></script>
+  <script src="js/designer.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
