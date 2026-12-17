@@ -115,6 +115,16 @@ h3.sub span { text-transform: none; letter-spacing: 0; font-weight: 400; }
 .recipe-json { display: block; width: 100%; min-height: 220px; margin-top: 6px; resize: vertical;
   font: 12px/1.4 ui-monospace, Consolas, monospace; }
 
+[hidden] { display: none !important; }
+.takes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.takes .btn.on { border-color: var(--accent); color: var(--accent); }
+#audioOpts select { width: auto; margin-left: 4px; }
+
+.touch { border-top: 1px solid var(--line); margin: 4px 0 12px; padding-top: 2px; }
+.touch-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.touch-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
+@media (max-width: 600px) { .touch-grid { grid-template-columns: 1fr; } }
+
 details summary { cursor: pointer; margin-top: 4px; }
 .synth-params { margin-top: 6px; }
 #synthCats .btn:hover { border-color: var(--accent); color: var(--accent); }

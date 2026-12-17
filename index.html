@@ -19,9 +19,8 @@
         <div class="panel-head">
           <h2>Describe a sound</h2>
           <select id="aiEngine" class="text engine" aria-label="Sound designer engine">
-            <option value="builtin">Built-in (free, instant)</option>
-            <option value="ollama" disabled>Local AI via Ollama (free)</option>
-            <option value="claude" disabled>Claude (paid API)</option>
+            <option value="audio" disabled>Real sound: AI audio (free)</option>
+            <option value="builtin">Built-in designer (instant, synth sounds)</option>
           </select>
         </div>
         <form id="aiForm" class="ai-form">
@@ -29,9 +28,24 @@
                  placeholder="e.g. a heavy metal door slamming in a cave">
           <button id="aiBtn" class="btn primary" type="submit">Make it</button>
         </form>
-        <div class="row ai-opts">
+        <div class="row ai-opts" id="designOpts">
           <label class="check"><input id="aiModify" type="checkbox"> Change the current sound instead of making a new one</label>
         </div>
+        <div class="row ai-opts" id="audioOpts" hidden>
+          <label class="small">Length
+            <select id="audioSecs" class="text">
+              <option value="1">1 s</option><option value="2" selected>2 s</option><option value="3">3 s</option>
+              <option value="5">5 s</option><option value="8">8 s</option><option value="11">11 s</option>
+            </select>
+          </label>
+          <label class="small">Takes
+            <select id="audioCount" class="text">
+              <option>1</option><option>2</option><option selected>3</option><option>4</option>
+            </select>
+          </label>
+          <span class="muted small">Real recorded-sounding audio, made on this PC. Shorter is faster.</span>
+        </div>
+        <div class="takes" id="takes" hidden></div>
         <div class="ai-ideas" id="aiIdeas"></div>
         <p id="aiOut" class="ai-out muted small"></p>
       </div>
@@ -95,6 +109,14 @@
           <label class="check"><input id="loopChk" type="checkbox"> Loop</label>
           <label class="check"><input id="normalizeChk" type="checkbox" checked> Normalize</label>
           <button id="bounceBtn" class="btn ghost" title="Make the result the new source and clear the chain">Bounce to source</button>
+          <button id="clearSoundBtn" class="btn ghost" title="Remove the sound and start over (the effect chain is kept)">✕ Clear</button>
+        </div>
+        <div class="touch">
+          <div class="touch-head">
+            <h3 class="sub">Final touch <span class="muted small">(tweak the result; double-click a slider to reset it)</span></h3>
+            <button id="touchReset" class="btn ghost sm" disabled>Reset</button>
+          </div>
+          <div id="touchParams" class="touch-grid"></div>
         </div>
         <div class="row">
           <input id="nameInput" class="text" value="blip" spellcheck="false" aria-label="File name">

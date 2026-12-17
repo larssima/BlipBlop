@@ -1,6 +1,7 @@
 // BlipBlop UI: recording, waveforms, effect chain, presets, export and variations.
 (() => {
   const $ = (s) => document.querySelector(s);
+  const $$ = (s) => [...document.querySelectorAll(s)];
   const state = {
     source: null,      // full recorded/loaded AudioBuffer
     name: 'blip',
@@ -8,6 +9,7 @@
     chain: [],         // [{ id, type, enabled, params }]
     processed: null,   // result AudioBuffer
     variations: [],
+    touch: Fx.touchDefaults(), // Final touch sliders, applied after the effect chain
   };
   const history = { stack: ['[]'], index: 0 };
   let nextId = 1;
@@ -232,7 +234,8 @@
     const id = ++job;
     $('#status').textContent = 'Processing…';
     try {
-      let b = Fx.trimTail(await Fx.processChain(trimmed(), state.chain));
+      let b = await Fx.processChain(trimmed(), state.chain);
+      b = Fx.trimTail(await Fx.finalTouch(b, state.touch));
       if ($('#normalizeChk').checked) b = Fx.normalize(b);
       if (id !== job) return;
       state.processed = b;
@@ -338,6 +341,20 @@
     }
     row.append(lab, input, val);
     return row;
+  }
+
+  // ---------- Final touch (quick knobs on the finished result) ----------
+  function renderTouch() {
+    const box = $('#touchParams');
+    box.innerHTML = '';
+    for (const [key, d] of Object.entries(Fx.TOUCH)) {
+      box.append(paramRow(d, state.touch, key, () => { updateTouchUI(); scheduleProcess(); },
+        () => { updateTouchUI(); scheduleProcess(0); }));
+    }
+    updateTouchUI();
+  }
+  function updateTouchUI() {
+    $('#touchReset').disabled = Fx.touchIsOff(state.touch);
   }
 
   // ---------- Synth ----------
@@ -490,36 +507,101 @@
     }
   }
 
-  async function askAI(prompt) {
-    const modify = $('#aiModify').checked && !!state.source;
+  // ---------- Real sounds: text-to-audio model running on this PC ----------
+  let takes = [];
+  async function makeRealSound(prompt) {
     const out = $('#aiOut');
-    out.className = 'ai-out muted small';
-    const engine = $('#aiEngine').value;
+    const seconds = Number($('#audioSecs').value), count = Number($('#audioCount').value);
+    const t0 = Date.now();
+    const tick = () => {
+      out.textContent = `Making ${count} take${count > 1 ? 's' : ''} of real sound… ${Math.round((Date.now() - t0) / 1000)} s` +
+        ' (the very first time also loads the model)';
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    try {
+      const res = await fetch('/api/sound', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt, seconds, count }),
+      });
+      const data = await res.json().catch(() => ({ error: `Server error ${res.status}` }));
+      if (!res.ok) throw new Error(data.error || `Server error ${res.status}`);
+      takes = await Promise.all(data.sounds.map(async (b64) => {
+        const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+        const buf = await ac().decodeAudioData(bytes.buffer);
+        return Fx.slice(buf, ...Fx.findSound(buf, 0.02)); // drop silence at the start and end
+      }));
+      const name = prompt.toLowerCase().replace(/[^\w\-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'sound';
+      // A fresh sound starts with a clean chain and untouched Final touch sliders.
+      state.chain = []; commit(); renderChain();
+      state.touch = Fx.touchDefaults(); renderTouch();
+      $('#nameInput').value = name;
+      state.name = name;
+      renderTakes(name);
+      useTake(0, name);
+      out.className = 'ai-out ok small';
+      out.textContent = `Made in ${data.time} s.` + (takes.length > 1 ? ' Click the other takes to compare them.' : '');
+    } finally {
+      clearInterval(timer);
+    }
+  }
+  function useTake(i, name) {
+    $$('#takes .btn').forEach((b, j) => b.classList.toggle('on', i === j));
+    playAfterProcess = true;
+    setSource(takes[i], takes.length > 1 ? `${name}_${i + 1}` : name, 'recording');
+  }
+  function renderTakes(name) {
+    const box = $('#takes');
+    box.innerHTML = '';
+    box.hidden = takes.length < 2;
+    if (takes.length < 2) return;
+    const label = document.createElement('span');
+    label.className = 'muted small';
+    label.textContent = 'Takes:';
+    box.append(label);
+    takes.forEach((_, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn ghost sm';
+      b.textContent = `▶ ${i + 1}`;
+      b.title = 'Use this take as the sound';
+      b.onclick = () => useTake(i, name);
+      box.append(b);
+    });
+  }
+  function updateEngineUI() {
+    const audio = $('#aiEngine').value === 'audio';
+    $('#audioOpts').hidden = !audio;
+    $('#designOpts').hidden = audio;
+  }
+
+  async function askAI(prompt) {
+    if ($('#aiEngine').value === 'audio') {
+      const out = $('#aiOut');
+      out.className = 'ai-out muted small';
+      $('#aiBtn').disabled = true;
+      try {
+        await makeRealSound(prompt);
+      } catch (e) {
+        out.className = 'ai-out err small';
+        out.textContent = e.message;
+      } finally {
+        $('#aiBtn').disabled = false;
+      }
+      return;
+    }
+    // Built-in designer: keyword matching, instant, works offline.
+    const out = $('#aiOut');
     const current = {
       sourceKind: state.source ? state.sourceKind : 'none',
       synth: state.sourceKind === 'synth' ? synthParams : null,
       recipe: state.sourceKind === 'recipe' ? state.recipe : null,
       chain: state.chain.map(({ type, enabled, params }) => ({ type, enabled, params })),
-      modify,
+      modify: $('#aiModify').checked && !!state.source,
     };
-    out.textContent = engine === 'ollama' ? 'The local AI is thinking… (can take a little while)' : 'Designing your sound…';
-    $('#aiBtn').disabled = true;
     try {
-      let data;
-      if (engine === 'builtin') {
-        data = Designer.design(prompt, current);
-      } else {
-        // Give the AI the closest library recipe as a starting point (helps small local models a lot).
-        const guess = modify ? null : Designer.design(prompt, { sourceKind: 'none' });
-        const startingPoint = guess?.recipe ? { recipe: guess.recipe, chain: guess.chain } : null;
-        const res = await fetch('/api/design', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt, engine, current, startingPoint }),
-        });
-        data = await res.json().catch(() => ({ error: `Server error ${res.status}` }));
-        if (!res.ok) throw new Error(data.error || `Server error ${res.status}`);
-      }
+      const data = Designer.design(prompt, current);
       applyDesign(data);
       out.className = 'ai-out ok small';
       out.textContent = data.explanation || 'Done.';
@@ -527,8 +609,6 @@
     } catch (e) {
       out.className = 'ai-out err small';
       out.textContent = e.message;
-    } finally {
-      $('#aiBtn').disabled = false;
     }
   }
 
@@ -548,26 +628,21 @@
     const sel = $('#aiEngine');
     let saved = null;
     try { saved = localStorage.getItem('blipblop.engine'); } catch {}
-    sel.onchange = () => { try { localStorage.setItem('blipblop.engine', sel.value); } catch {} };
+    sel.onchange = () => { try { localStorage.setItem('blipblop.engine', sel.value); } catch {} updateEngineUI(); };
+    const opt = (v) => sel.querySelector(`option[value="${v}"]`);
     try {
       const s = await (await fetch('/api/status')).json();
-      const [, ollama, claude] = sel.options;
-      if (s.ollama?.model) {
-        ollama.disabled = false;
-        ollama.textContent = `Local AI: ${s.ollama.model} (free)`;
-      } else {
-        ollama.textContent = 'Local AI via Ollama (not running)';
-      }
-      if (s.claude?.ready) claude.disabled = false;
-      else claude.textContent = 'Claude (paid, needs API key)';
-      const pick = [saved, s.ollama?.model ? 'ollama' : null, 'builtin']
-        .find((v) => v && !sel.querySelector(`option[value="${v}"]`).disabled);
-      sel.value = pick;
+      const audio = opt('audio');
+      audio.disabled = false; // when not set up, picking it explains how
+      if (!s.audio?.installed) audio.textContent = 'Real sound: AI audio (free, needs setup)';
+      // An old saved choice (the removed Ollama/Claude engines) simply falls through.
+      sel.value = [saved, s.audio?.installed ? 'audio' : null, 'builtin'].find((v) => v && opt(v) && !opt(v).disabled);
     } catch {
       // No BlipBlop server (e.g. opened as a plain file): the built-in designer still works.
-      sel.options[1].textContent = 'Local AI (start BlipBlop with npm start)';
-      sel.options[2].textContent = 'Claude (start BlipBlop with npm start)';
+      opt('audio').textContent = 'Real sound (start BlipBlop with npm start)';
+      sel.value = 'builtin';
     }
+    updateEngineUI();
   }
 
   // ---------- Misc ----------
@@ -631,6 +706,8 @@
   };
   $('#synthPlayBtn').onclick = () => synthParams && play(Synth.render(synthParams, ac().sampleRate), 'synth');
   renderSynthParams();
+  renderTouch();
+  $('#touchReset').onclick = () => { state.touch = Fx.touchDefaults(); renderTouch(); scheduleProcess(0); };
 
   $('#recBtn').onclick = toggleRecord;
   $('#fileInput').onchange = async (e) => {
@@ -643,11 +720,33 @@
   $('#playSrcBtn').onclick = () => state.source && play(trimmed(), 'src');
   $('#playOutBtn').onclick = () => play(state.processed, 'out');
   $('#stopBtn').onclick = stop;
+  // Remove the current sound (source, result, variations) to start over. The effect chain is kept.
+  $('#clearSoundBtn').onclick = () => {
+    stop();
+    clearTimeout(timer);
+    job++; // drop any processing still running
+    playAfterProcess = false;
+    Object.assign(state, { source: null, sourceKind: 'none', processed: null, recipe: null, variations: [], trim: [0, 1] });
+    synthParams = null;
+    renderSynthParams();
+    renderVariations();
+    $('#recipeJson').value = '';
+    $('#mutateBtn').disabled = true;
+    $('#synthPlayBtn').disabled = true;
+    $('#aiModify').checked = false;
+    $('#aiOut').textContent = '';
+    takes = []; renderTakes('');
+    $('#status').textContent = '';
+    updateSourceInfo();
+    drawAll();
+    toast('Cleared. The effect chain is still there.');
+  };
   $('#normalizeChk').onchange = () => scheduleProcess(0);
   $('#bounceBtn').onclick = () => {
     if (!state.processed) return;
     setSource(state.processed);
     state.chain = []; commit(); renderChain();
+    state.touch = Fx.touchDefaults(); renderTouch(); // already baked into the new source
     toast('Result is now the source. Keep stacking!');
   };
   $('#exportBtn').onclick = () => {

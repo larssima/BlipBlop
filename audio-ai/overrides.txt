@@ -1,0 +1,4 @@
+torch==2.7.1+cpu
+torchaudio==2.7.1+cpu
+torchvision==0.22.1+cpu
+pywavelets>=1.8

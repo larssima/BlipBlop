@@ -73,7 +73,8 @@ const Fx = (() => {
     return periods;
   }
 
-  function psola(x, sr, pitchRatio, formantRatio) {
+  // timeRatio > 1 makes the sound longer without changing its pitch.
+  function psola(x, sr, pitchRatio, formantRatio, timeRatio = 1) {
     const L = x.length;
     const hop = 512;
     const periods = detectPeriods(x, sr, hop);
@@ -81,7 +82,8 @@ const Fx = (() => {
     const marks = [];
     for (let m = 0; m < L; m += periodAt(m)) marks.push(m);
 
-    const out = new Float32Array(L);
+    const outLen = Math.max(1, Math.round(L * timeRatio));
+    const out = new Float32Array(outLen);
     const sample = (i) => {
       const a = Math.floor(i);
       if (a < 0 || a + 1 >= L) return 0;
@@ -89,14 +91,15 @@ const Fx = (() => {
     };
     const gain = formantRatio / pitchRatio;
     let k = 0;
-    for (let tOut = 0; tOut < L;) {
-      while (k + 1 < marks.length && Math.abs(marks[k + 1] - tOut) < Math.abs(marks[k] - tOut)) k++;
+    for (let tOut = 0; tOut < outLen;) {
+      const tIn = tOut / timeRatio; // where in the original this output moment comes from
+      while (k + 1 < marks.length && Math.abs(marks[k + 1] - tIn) < Math.abs(marks[k] - tIn)) k++;
       const c = marks[k];
       const P = periodAt(c);
       const Pg = Math.max(2, Math.round(P / formantRatio));
       for (let j = -Pg; j <= Pg; j++) {
         const o = tOut + j;
-        if (o < 0 || o >= L) continue;
+        if (o < 0 || o >= outLen) continue;
         const w = 0.5 - 0.5 * Math.cos(Math.PI * (j + Pg) / Pg);
         out[o] += sample(c + j * formantRatio) * w * gain;
       }
@@ -486,7 +489,70 @@ const Fx = (() => {
     return b;
   }
 
-  return { EFFECTS, defaults, processChain, normalize, slice, findSound, testBlip, peak, trimTail };
+  // ----- Final touch: quick knobs applied to the finished result, after the effect chain -----
+  const TOUCH = {
+    pitch: { label: 'Pitch', min: -12, max: 12, step: 0.5, def: 0, unit: 'st' },
+    length: { label: 'Length', min: 50, max: 200, step: 5, def: 100, unit: '%' },
+    brightness: { label: 'Brightness', min: -100, max: 100, step: 1, def: 0, unit: '' },
+    punch: { label: 'Punch', min: 0, max: 100, step: 1, def: 0, unit: '%' },
+    space: { label: 'Space', min: 0, max: 100, step: 1, def: 0, unit: '%' },
+    crunch: { label: 'Crunch', min: 0, max: 100, step: 1, def: 0, unit: '%' },
+  };
+  const touchDefaults = () => Object.fromEntries(Object.entries(TOUCH).map(([k, d]) => [k, d.def]));
+  const touchIsOff = (t) => Object.entries(TOUCH).every(([k, d]) => t[k] === d.def);
+
+  async function finalTouch(buf, t) {
+    let b = buf;
+    // Pitch and length, independently (pitch keeps the length, length keeps the pitch).
+    if (t.pitch || t.length !== 100) {
+      const pr = 2 ** (t.pitch / 12), tr = t.length / 100;
+      b = mapChannels(b, (i, o, sr) => o.set(psola(i, sr, pr, 1, tr)), Math.max(1, Math.round(b.length * tr)));
+    }
+    // Brightness: below 0 darkens with a low-pass, above 0 adds treble with a high shelf.
+    if (t.brightness) {
+      b = await render(b, 0.02, (ctx, src) => {
+        const f = ctx.createBiquadFilter();
+        if (t.brightness < 0) {
+          f.type = 'lowpass';
+          f.frequency.value = 20000 * 0.04 ** (-t.brightness / 100); // down to 800 Hz
+          f.Q.value = 0.7;
+        } else {
+          f.type = 'highshelf';
+          f.frequency.value = 2500;
+          f.gain.value = (t.brightness / 100) * 12;
+        }
+        src.connect(f);
+        return f;
+      });
+    }
+    // Punch: boosts the moments where the sound suddenly gets louder (the attacks).
+    if (t.punch) {
+      b = mapChannels(b, (i, o, sr) => {
+        const af = 1 - Math.exp(-1 / (0.001 * sr)), as = 1 - Math.exp(-1 / (0.03 * sr));
+        const k = (t.punch / 100) * 3;
+        let ef = 0, es = 0;
+        for (let n = 0; n < i.length; n++) {
+          const a = Math.abs(i[n]);
+          ef += af * (a - ef);
+          es += as * (a - es);
+          o[n] = i[n] * Math.min(4, 1 + (k * Math.max(0, ef - es)) / (es + 1e-4));
+        }
+      });
+      // Keep the overall level: the attacks stand out, but nothing gets louder than before.
+      const before = peak(buf), after = peak(b);
+      if (after > before && after > 0) b = mapChannels(b, (i, o) => { const g = before / after; for (let n = 0; n < i.length; n++) o[n] = i[n] * g; });
+    }
+    if (t.crunch) b = await EFFECTS.distortion.process(b, { drive: t.crunch, mix: t.crunch / 100 });
+    if (t.space) {
+      b = await EFFECTS.reverb.process(b, {
+        size: 0.4 + (t.space / 100) * 2.6, decay: 2.5, tone: 9000, mix: (t.space / 100) * 0.6,
+      });
+    }
+    return b;
+  }
+
+  return { EFFECTS, defaults, processChain, normalize, slice, findSound, testBlip, peak, trimTail,
+    TOUCH, touchDefaults, touchIsOff, finalTouch };
 })();
 
 // One-click recipes. Applying a preset replaces the effect chain.
